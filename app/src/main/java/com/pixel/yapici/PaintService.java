@@ -1,0 +1,203 @@
+package com.pixel.yapici;
+
+import android.accessibilityservice.*;
+import android.content.SharedPreferences;
+import android.graphics.*;
+import android.graphics.drawable.BitmapDrawable;
+import android.os.*;
+import android.view.*;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.*;
+import java.io.File;
+import java.util.*;
+
+public class PaintService extends AccessibilityService {
+    // Oyunun paleti, ekran görüntüsündeki sırayla (renk seçici ve damlalık hariç)
+    static final int[][] PALETTE = {
+        {0x000000,0xFFFFFF,0xD80A1B,0xFFA348,0xFFDE00,0x1EFF00},
+        {0x00E981,0x62A0EA,0xC061CB,0xFF69B4,0x63452C,0xE01B24,0xFF7800},
+        {0xF6D32D,0x33D17A,0x3584E4,0x9141AC,0x986A44,0xF66151,0xFFBE6F},
+        {0xF9F06B,0x8FF0A4,0x99C1F1,0xDC8ADD,0xFFC0CB,0xCDAB8F},
+        {0x70FFE4,0x42DBFF,0x8B4DC9,0xB160FF,0x252C35,0x73839A,0x9AAECB}};
+    final Handler handler = new Handler(Looper.getMainLooper());
+    WindowManager wm;
+    TextView bubble;
+    View panel;
+    WindowManager.LayoutParams bp;
+    SharedPreferences prefs;
+    boolean painting;
+    int delay = 150, run;
+
+    @Override protected void onServiceConnected() {
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        prefs = getSharedPreferences("p", MODE_PRIVATE);
+        bubble = new TextView(this);
+        bubble.setText("🎨");
+        bubble.setTextSize(32);
+        bp = params(-2, -2);
+        bp.y = 200;
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            float sx, sy; int ox, oy; boolean moved;
+            public boolean onTouch(View v, MotionEvent e) {
+                int dx = (int) (e.getRawX() - sx), dy = (int) (e.getRawY() - sy);
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    sx = e.getRawX(); sy = e.getRawY(); ox = bp.x; oy = bp.y; moved = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                    if (Math.abs(dx) + Math.abs(dy) > 20) moved = true;
+                    if (moved) { bp.x = ox + dx; bp.y = oy + dy; wm.updateViewLayout(bubble, bp); }
+                } else if (e.getAction() == MotionEvent.ACTION_UP && !moved) {
+                    if (painting) stop("Durduruldu");
+                    else if (panel != null) close();
+                    else images();
+                }
+                return true;
+            }
+        });
+        wm.addView(bubble, bp);
+    }
+    WindowManager.LayoutParams params(int w, int h) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        return p;
+    }
+    void close() {
+        if (panel != null) wm.removeView(panel);
+        panel = null;
+    }
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    LinearLayout open() {
+        close();
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        ScrollView s = new ScrollView(this);
+        s.setBackgroundColor(0xEE222222);
+        s.addView(l);
+        panel = s;
+        WindowManager.LayoutParams p = params(700, -1);
+        p.gravity = Gravity.RIGHT;
+        wm.addView(s, p);
+        return l;
+    }
+    Button button(LinearLayout l, String text, Runnable r) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setOnClickListener(v -> r.run());
+        l.addView(b);
+        return b;
+    }
+    void images() {
+        LinearLayout l = open();
+        button(l, "Çizim alanını ayarla", this::calibrate);
+        button(l, "Hız: " + delay + " ms", () -> { delay = delay >= 300 ? 80 : delay == 80 ? 150 : 300; images(); });
+        File[] files = getFilesDir().listFiles((d, n) -> n.endsWith(".png"));
+        for (File f : files) {
+            Bitmap bm = BitmapFactory.decodeFile(f.getPath());
+            if (bm == null) continue;
+            BitmapDrawable d = new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(bm, 128, 128, false));
+            d.setBounds(0, 0, 128, 128);
+            Button b = button(l, bm.getWidth() + "x" + bm.getWidth() + " (silmek için basılı tut)", () -> colors(bm));
+            b.setCompoundDrawables(d, null, null, null);
+            b.setOnLongClickListener(v -> { f.delete(); images(); return true; });
+        }
+        if (files.length == 0) button(l, "Önce uygulamadan resim yükle", this::close);
+        button(l, "Kapat", this::close);
+    }
+    static int distance(int a, int b) {
+        int r = Color.red(a) - Color.red(b), g = Color.green(a) - Color.green(b), u = Color.blue(a) - Color.blue(b);
+        return 2 * r * r + 4 * g * g + 3 * u * u;
+    }
+    void colors(Bitmap bm) {
+        // Her pikseli en yakın palet rengine grupla; saydamları atla
+        Map<String, List<Point>> groups = new TreeMap<>();
+        for (int y = 0; y < bm.getHeight(); y++)
+            for (int x = 0; x < bm.getWidth(); x++) {
+                int c = bm.getPixel(x, y);
+                if (Color.alpha(c) < 128) continue;
+                String best = null; int min = Integer.MAX_VALUE;
+                for (int i = 0; i < PALETTE.length; i++)
+                    for (int j = 0; j < PALETTE[i].length; j++) {
+                        int d = distance(c, PALETTE[i][j]);
+                        // 1. sıranın ilk kutusu gökkuşağı olduğu için +2
+                        if (d < min) { min = d; best = i + "," + (j + (i == 0 ? 2 : 1)) + "," + PALETTE[i][j]; }
+                    }
+                groups.computeIfAbsent(best, k -> new ArrayList<>()).add(new Point(x, y));
+            }
+        LinearLayout l = open();
+        button(l, "Geri", this::images);
+        groups.forEach((key, pixels) -> {
+            String[] k = key.split(",");
+            int rgb = Integer.parseInt(k[2]);
+            Button b = button(l, String.format("%d. sıra %s. kutu  #%06X : %d piksel",
+                Integer.parseInt(k[0]) + 1, k[1], rgb, pixels.size()), () -> paint(pixels, bm.getWidth()));
+            b.setBackgroundColor(0xFF000000 | rgb);
+            b.setTextColor(distance(rgb, 0) > 400000 ? Color.BLACK : Color.WHITE);
+        });
+    }
+    void calibrate() {
+        close();
+        View v = new View(this);
+        v.setBackgroundColor(0x33FF0000);
+        float[] first = new float[2];
+        boolean[] has = {false};
+        v.setOnTouchListener((view, e) -> {
+            if (e.getAction() != MotionEvent.ACTION_UP) return true;
+            if (!has[0]) {
+                has[0] = true; first[0] = e.getRawX(); first[1] = e.getRawY();
+                toast("Şimdi SAĞ ALT köşeye dokun");
+            } else {
+                prefs.edit().putFloat("x0", first[0]).putFloat("y0", first[1])
+                    .putFloat("x1", e.getRawX()).putFloat("y1", e.getRawY()).apply();
+                close(); toast("Alan kaydedildi");
+            }
+            return true;
+        });
+        panel = v;
+        wm.addView(v, params(-1, -1));
+        toast("Çizim alanının SOL ÜST köşesine dokun");
+    }
+    void paint(List<Point> pixels, int size) {
+        if (!prefs.contains("x1")) { toast("Önce çizim alanını ayarla"); return; }
+        close();
+        painting = true;
+        run++;
+        bubble.setText("⏹");
+        bp.x = 0; bp.y = 0; wm.updateViewLayout(bubble, bp);
+        int id = run;
+        handler.postDelayed(() -> tap(pixels, size, 0, id), 500);
+    }
+    void stop(String message) {
+        painting = false;
+        bubble.setText("🎨");
+        toast(message);
+    }
+    void tap(List<Point> pixels, int size, int i, int id) {
+        if (!painting || id != run) return;
+        if (i == pixels.size()) { stop(i + " piksel tamamlandı"); return; }
+        float x0 = prefs.getFloat("x0", 0), y0 = prefs.getFloat("y0", 0);
+        float cw = (prefs.getFloat("x1", 0) - x0) / size, ch = (prefs.getFloat("y1", 0) - y0) / size;
+        Path p = new Path();
+        p.moveTo(x0 + (pixels.get(i).x + 0.5f) * cw, y0 + (pixels.get(i).y + 0.5f) * ch);
+        GestureDescription g = new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(p, 0, 40)).build();
+        boolean sent = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) {
+                handler.postDelayed(() -> tap(pixels, size, i + 1, id), delay);
+            }
+            @Override public void onCancelled(GestureDescription d) {
+                if (id == run) stop("Kesildi, aynı renge tekrar bas");
+            }
+        }, null);
+        if (!sent) stop("Dokunma gönderilemedi");
+    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+    @Override public void onInterrupt() {}
+    @Override public void onDestroy() {
+        painting = false;
+        close();
+        if (bubble != null) wm.removeView(bubble);
+        super.onDestroy();
+    }
+}
