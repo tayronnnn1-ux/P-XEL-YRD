@@ -26,7 +26,7 @@ public class PaintService extends AccessibilityService {
     WindowManager.LayoutParams bp;
     SharedPreferences prefs;
     boolean painting;
-    int delay = 150, run;
+    int delay = 500, run;
 
     @Override protected void onServiceConnected() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -91,7 +91,7 @@ public class PaintService extends AccessibilityService {
     void images() {
         LinearLayout l = open();
         button(l, "Çizim alanını ayarla", this::calibrate);
-        button(l, "Hız: " + delay + " ms", () -> { delay = delay >= 300 ? 80 : delay == 80 ? 150 : 300; images(); });
+        button(l, "Hız: " + delay + " ms", () -> { delay = delay >= 800 ? 300 : delay == 300 ? 500 : 800; images(); });
         File[] files = getFilesDir().listFiles((d, n) -> n.endsWith(".png"));
         for (File f : files) {
             Bitmap bm = BitmapFactory.decodeFile(f.getPath());
@@ -127,6 +127,18 @@ public class PaintService extends AccessibilityService {
             }
         LinearLayout l = open();
         button(l, "Geri", this::images);
+        // Önizleme: oyunda oluşması gereken resim
+        int n = bm.getWidth();
+        Bitmap view = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        groups.forEach((key, pixels) -> {
+            int rgb = Integer.parseInt(key.split(",")[2]);
+            for (Point pt : pixels) view.setPixel(pt.x, pt.y, 0xFF000000 | rgb);
+        });
+        ImageView preview = new ImageView(this);
+        preview.setImageBitmap(Bitmap.createScaledBitmap(view, 480, 480, false));
+        l.addView(preview);
+        button(l, "Köşe testi (4 köşeye dokunur)", () -> paint(Arrays.asList(
+            new Point(0, 0), new Point(n - 1, 0), new Point(0, n - 1), new Point(n - 1, n - 1)), n));
         groups.forEach((key, pixels) -> {
             String[] k = key.split(",");
             int rgb = Integer.parseInt(k[2]);
@@ -161,12 +173,15 @@ public class PaintService extends AccessibilityService {
     void paint(List<Point> pixels, int size) {
         if (!prefs.contains("x1")) { toast("Önce çizim alanını ayarla"); return; }
         close();
+        // Kaçan dokunmalar için iki tur
+        List<Point> all = new ArrayList<>(pixels);
+        all.addAll(pixels);
         painting = true;
         run++;
         bubble.setText("⏹");
         bp.x = 0; bp.y = 0; wm.updateViewLayout(bubble, bp);
         int id = run;
-        handler.postDelayed(() -> tap(pixels, size, 0, id), 500);
+        handler.postDelayed(() -> tap(all, size, 0, id), 800);
     }
     void stop(String message) {
         painting = false;
@@ -175,13 +190,13 @@ public class PaintService extends AccessibilityService {
     }
     void tap(List<Point> pixels, int size, int i, int id) {
         if (!painting || id != run) return;
-        if (i == pixels.size()) { stop(i + " piksel tamamlandı"); return; }
+        if (i == pixels.size()) { stop("Tamamlandı"); return; }
         float x0 = prefs.getFloat("x0", 0), y0 = prefs.getFloat("y0", 0);
         float cw = (prefs.getFloat("x1", 0) - x0) / size, ch = (prefs.getFloat("y1", 0) - y0) / size;
         Path p = new Path();
         p.moveTo(x0 + (pixels.get(i).x + 0.5f) * cw, y0 + (pixels.get(i).y + 0.5f) * ch);
         GestureDescription g = new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(p, 0, 40)).build();
+            .addStroke(new GestureDescription.StrokeDescription(p, 0, 120)).build();
         boolean sent = dispatchGesture(g, new GestureResultCallback() {
             @Override public void onCompleted(GestureDescription d) {
                 handler.postDelayed(() -> tap(pixels, size, i + 1, id), delay);
