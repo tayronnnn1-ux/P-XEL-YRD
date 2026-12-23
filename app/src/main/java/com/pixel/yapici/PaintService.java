@@ -19,6 +19,8 @@ public class PaintService extends AccessibilityService {
         {0xF6D32D,0x33D17A,0x3584E4,0x9141AC,0x986A44,0xF66151,0xFFBE6F},
         {0xF9F06B,0x8FF0A4,0x99C1F1,0xDC8ADD,0xFFC0CB,0xCDAB8F},
         {0x70FFE4,0x42DBFF,0x8B4DC9,0xB160FF,0x252C35,0x73839A,0x9AAECB}};
+    static PaintService instance;
+    void show() { bubble.setVisibility(View.VISIBLE); }
     final Handler handler = new Handler(Looper.getMainLooper());
     WindowManager wm;
     TextView bubble;
@@ -29,6 +31,7 @@ public class PaintService extends AccessibilityService {
     int delay = 500, run;
 
     @Override protected void onServiceConnected() {
+        instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = getSharedPreferences("p", MODE_PRIVATE);
         bubble = new TextView(this);
@@ -104,6 +107,7 @@ public class PaintService extends AccessibilityService {
         }
         if (files.length == 0) button(l, "Önce uygulamadan resim yükle", this::close);
         button(l, "Kapat", this::close);
+        button(l, "Simgeyi gizle", () -> { close(); bubble.setVisibility(View.GONE); });
     }
     static int distance(int a, int b) {
         int r = Color.red(a) - Color.red(b), g = Color.green(a) - Color.green(b), u = Color.blue(a) - Color.blue(b);
@@ -210,6 +214,7 @@ public class PaintService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
     @Override public void onInterrupt() {}
     @Override public void onDestroy() {
+        instance = null;
         painting = false;
         close();
         if (bubble != null) wm.removeView(bubble);
