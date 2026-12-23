@@ -24,6 +24,8 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             }
         });
+        add(l, "Erişilebilirlik ayarlarını aç",
+            () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         setContentView(l);
     }
     void add(LinearLayout l, String text, Runnable r) {
